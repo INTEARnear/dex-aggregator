@@ -21,20 +21,32 @@ const ONE_TEAR: Balance = 10u128.pow(24);
 /// A stake only changes when its trader stakes or starts unlocking, unlike a wallet's balance
 const MAX_STAKE_AGE: Duration = Duration::from_secs(60 * 60);
 
-const TEAR_FEE_DISCOUNTS: [(Balance, FeeDiscountFraction); 3] = [
+const TEAR_FEE_DISCOUNTS: [(Balance, FeeDiscountFraction); 6] = [
+    // 1,000,000 = 100% discount
+    (1_000_000 * ONE_TEAR, FULL_FEE_DISCOUNT),
+    // 300,000 = 95% discount
+    (
+        300_000 * ONE_TEAR,
+        FeeDiscountFraction::new(FULL_FEE_DISCOUNT.get() / 100 * 95),
+    ),
     // 100,000 = 75% discount
     (
         100_000 * ONE_TEAR,
         FeeDiscountFraction::new(FULL_FEE_DISCOUNT.get() / 4 * 3),
     ),
-    // 1,000 = 25% discount
+    // 50,000 = 50% discount
     (
-        1_000 * ONE_TEAR,
+        50_000 * ONE_TEAR,
+        FeeDiscountFraction::new(FULL_FEE_DISCOUNT.get() / 2),
+    ),
+    // 10,000 = 25% discount
+    (
+        10_000 * ONE_TEAR,
         FeeDiscountFraction::new(FULL_FEE_DISCOUNT.get() / 4),
     ),
-    // 10 = 10% discount
+    // 1,000 = 10% discount
     (
-        10 * ONE_TEAR,
+        1_000 * ONE_TEAR,
         FeeDiscountFraction::new(FULL_FEE_DISCOUNT.get() / 10),
     ),
 ];
@@ -179,12 +191,15 @@ mod tests {
     fn fee_discount_grows_with_the_stake() {
         let fee_discount_of = |staked| tear_fee_discount(staked).map(FeeDiscountFraction::get);
         assert_eq!(fee_discount_of(0), None);
-        assert_eq!(fee_discount_of(10 * ONE_TEAR - 1), None);
-        assert_eq!(fee_discount_of(10 * ONE_TEAR), Some(100_000));
-        assert_eq!(fee_discount_of(1_000 * ONE_TEAR - 1), Some(100_000));
-        assert_eq!(fee_discount_of(1_000 * ONE_TEAR), Some(250_000));
+        assert_eq!(fee_discount_of(1_000 * ONE_TEAR - 1), None);
+        assert_eq!(fee_discount_of(1_000 * ONE_TEAR), Some(100_000));
+        assert_eq!(fee_discount_of(10_000 * ONE_TEAR - 1), Some(100_000));
+        assert_eq!(fee_discount_of(10_000 * ONE_TEAR), Some(250_000));
+        assert_eq!(fee_discount_of(50_000 * ONE_TEAR), Some(500_000));
         assert_eq!(fee_discount_of(100_000 * ONE_TEAR), Some(750_000));
-        assert_eq!(fee_discount_of(u128::MAX), Some(750_000));
+        assert_eq!(fee_discount_of(300_000 * ONE_TEAR), Some(950_000));
+        assert_eq!(fee_discount_of(1_000_000 * ONE_TEAR), Some(1_000_000));
+        assert_eq!(fee_discount_of(u128::MAX), Some(1_000_000));
     }
 
     #[test]
@@ -202,7 +217,7 @@ mod tests {
     fn a_known_stake_gives_its_discount_without_fetching_it() {
         let trader_id: AccountId = "trader.near".parse().unwrap();
         let (tear_stakes, mut traders_to_fetch) =
-            TearStakes::known([(trader_id.clone(), 1_000 * ONE_TEAR)]);
+            TearStakes::known([(trader_id.clone(), 10_000 * ONE_TEAR)]);
         assert_eq!(
             tear_stakes
                 .fee_discount_of(&trader_id)

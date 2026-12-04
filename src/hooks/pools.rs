@@ -192,8 +192,12 @@ pub struct PoolOrigin {
 }
 
 impl PoolOrigin {
-    /// Of what a swap through the pool swaps, which the DEX discounts each fee of
+    /// Of what a swap through the pool swaps, which the DEX discounts each fee of, taking off at
+    /// most the discount of 1% of all fees together
     pub fn pool_fee(&self, fee_discount: Option<FeeDiscountFraction>) -> PoolFee {
+        let undiscounted_total_fee = FeeFraction::new(self.fees.iter().map(|fee| fee.get()).sum());
+        let fee_discount =
+            fee_discount.map(|fee_discount| fee_discount.of_total_fee(undiscounted_total_fee));
         let total_fee: u32 = self
             .fees
             .iter()
