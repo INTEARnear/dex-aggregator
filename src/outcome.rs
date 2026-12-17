@@ -11,7 +11,8 @@ use near_min_api::{
     types::{
         AccountId, ActionError, ActionErrorKind, ActionView, Balance, BlockHeight, BlockId,
         BlockReference, CryptoHash, ExecutionStatusView, FinalExecutionOutcomeWithReceiptView,
-        FunctionCallError, ReceiptEnumView, ReceiptView, TxExecutionError, TxExecutionStatus,
+        FunctionCallError, ReceiptEnumView, ReceiptView, SignedTransactionView, TxExecutionError,
+        TxExecutionStatus,
     },
     ExperimentalTxDetails, QueryFinality, RpcClient,
 };
@@ -293,7 +294,7 @@ struct ExecutedTransaction {
 impl ExecutedTransaction {
     fn from_view(view: &FinalExecutionOutcomeWithReceiptView) -> Result<Self, String> {
         let outcome = &view.final_outcome;
-        let transaction = &outcome.transaction;
+        let transaction = signed_transaction(view)?;
         let statuses = outcome
             .receipts_outcome
             .iter()
@@ -375,7 +376,7 @@ impl ExecutedTransaction {
             // Gas and failed deposits are refunded by the system, and the transaction's own
             // receipt is sent by the signer
             if receipt.receiver_id != transaction.signer_id
-                || receipt.predecessor_id.as_str() == "system"
+                || receipt.predecessor_id == "system"
                 || receipt.predecessor_id == transaction.signer_id
                 || !succeeded(&receipt.receipt_id)?
             {
@@ -460,10 +461,11 @@ fn rhea_transfers(
                 ExecutionStatusView::SuccessValue(_) | ExecutionStatusView::SuccessReceiptId(_)
             )
     });
-    if outcome.transaction.receiver_id.as_str() != RHEA_CONTRACT_ID || !executed {
+    let transaction = signed_transaction(view)?;
+    if transaction.receiver_id != RHEA_CONTRACT_ID || !executed {
         return Ok(HashMap::new());
     }
-    mft_transfers(&outcome.transaction.actions)
+    mft_transfers(&transaction.actions)
 }
 
 /// The amounts of the `mft_transfer` calls, by token
@@ -655,6 +657,19 @@ async fn wait_for_execution(
     }
 }
 
+/// The transaction of a route, which the trader signs: an external call can't be one
+fn signed_transaction(
+    view: &FinalExecutionOutcomeWithReceiptView,
+) -> Result<&SignedTransactionView, String> {
+    let transaction = &view.final_outcome.transaction;
+    transaction.as_signed().ok_or_else(|| {
+        format!(
+            "Transaction {} is an external call, not a route's signed transaction",
+            transaction.id()
+        )
+    })
+}
+
 /// The same view in the types of the indexers, which have the same JSON
 fn indexer_view<View: Serialize, IndexerView: DeserializeOwned>(
     view: &View,
@@ -669,7 +684,7 @@ fn indexer_view<View: Serialize, IndexerView: DeserializeOwned>(
 fn traded_amounts(
     view: &FinalExecutionOutcomeWithReceiptView,
 ) -> Result<HashMap<TokenId, i128>, String> {
-    let transaction = &view.final_outcome.transaction;
+    let transaction = signed_transaction(view)?;
     let transaction_id = indexer_view(&transaction.hash)?;
     // A transaction to the signer's own account is converted to a local receipt, which the RPC
     // doesn't list with the others
@@ -693,6 +708,7 @@ fn traded_amounts(
                     is_promise_yield: false,
                     refund_to: None,
                     authorization_context: None,
+                    creation_protocol_version: None,
                 },
                 priority: 0,
             });
@@ -757,12 +773,13 @@ fn swapped(
     let mut rhea_transfers_by_transaction = Vec::new();
     for (view, executed) in transactions {
         let outcome = &view.final_outcome;
-        if &outcome.transaction.signer_id != trader_account_id {
+        let transaction = signed_transaction(view).map_err(|err| (StatusCode::BAD_REQUEST, err))?;
+        if &transaction.signer_id != trader_account_id {
             return Err((
                 StatusCode::BAD_REQUEST,
                 format!(
                     "Transaction {} is signed by {}, not {trader_account_id}",
-                    outcome.transaction.hash, outcome.transaction.signer_id
+                    transaction.hash, transaction.signer_id
                 ),
             ));
         }
